@@ -1,8 +1,6 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import pymongo
-from sentence_transformers import SentenceTransformer
-import faiss
 import numpy as np
 import os
 
@@ -12,7 +10,7 @@ import docx
 import pandas as pd
 
 # HuggingFace Text Generation model (for RAG)
-from transformers import AutoTokenizer, AutoModelForSeq2SeqLM, pipeline
+
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -22,12 +20,12 @@ CORS(app)
 # -------------------
 # Load Models
 # -------------------
-embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
+# embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
 
 # RAG generator model (Flan-T5)/
-tokenizer = AutoTokenizer.from_pretrained("google/flan-t5-small")
-gen_model = AutoModelForSeq2SeqLM.from_pretrained("google/flan-t5-small")
-generator = pipeline("text-generation", model=gen_model, tokenizer=tokenizer)
+# tokenizer = AutoTokenizer.from_pretrained("google/flan-t5-small")
+# gen_model = AutoModelForSeq2SeqLM.from_pretrained("google/flan-t5-small")
+# generator = pipeline("text-generation", model=gen_model, tokenizer=tokenizer)
 
 # -------------------
 # MongoDB connection
@@ -110,13 +108,11 @@ def upload_file():
             chunks.append(chunk)
 
     # Compute and store embeddings
-    embeddings = embedding_model.encode(chunks).tolist()
-    for chunk, emb in zip(chunks, embeddings):
-        collection.insert_one({
-            "doc_id": filename,
-            "text": chunk,
-            "embedding": emb
-        })
+    for chunk in chunks:
+     collection.insert_one({
+        "doc_id": filename,
+        "text": chunk
+    })
 
     return {"message": f"✅ '{filename}' uploaded and processed successfully"}
 
@@ -129,37 +125,18 @@ def chat():
     query = data.get("query")
     doc_id = data.get("doc_id")
 
-    # Encode query
-    query_vec = embedding_model.encode([query])[0]
-
-    # Retrieve documents
     filter_query = {"doc_id": doc_id} if doc_id else {}
     docs = list(collection.find(filter_query))
+
     if not docs:
         return {"answer": "No documents found. Please upload a file first."}
 
-    texts = [doc["text"] for doc in docs]
-    vectors = np.array([doc["embedding"] for doc in docs]).astype("float32")
+    # Simple search (no AI for now)
+    for doc in docs:
+        if query.lower() in doc["text"].lower():
+            return {"answer": doc["text"][:300]}
 
-    # Similarity search
-    index = faiss.IndexFlatL2(vectors.shape[1])
-    index.add(vectors)
-    D, I = index.search(np.array([query_vec]).astype("float32"), k=3)
-
-    # Combine top chunks as context
-    retrieved = [texts[i] for i in I[0]]
-    context = " ".join(retrieved)
-
-    # Run RAG generation model
-    prompt = (
-        f"Answer the following question based only on the context below.\n\n"
-        f"Context:\n{context}\n\n"
-        f"Question: {query}\n\nAnswer strictly using the context If answer is not in context, say Not found in document Be precise."
-    )
-    result = generator(prompt, max_length=250, do_sample=False)
-    answer = result[0]['generated_text']
-
-    return {"answer": answer.strip()}
+    return {"answer": "No relevant answer found in document."}
 
 # -------------------
 # Run App
